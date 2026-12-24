@@ -1,6 +1,6 @@
 {
   "name": "Money Archives",
-  "short_name": "Money",
+  "short_name": "Money Archives",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
