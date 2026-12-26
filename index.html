@@ -607,7 +607,7 @@ function renderHome(){
 
   const tx=[...data.riwayat].sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp)).slice(0,4);
   el("homeTx").innerHTML=tx.length?tx.map(t=>{
-    const plus=["masuk","tabungan_keluar","bw_tarik"].includes(t.jenis);
+    const plus=["masuk","bw_masuk","tabungan_keluar","bw_tarik"].includes(t.jenis);
     return '<div class="tx"><div>'+escapeHTML(t.keterangan)+'<div class="muted">'+new Date(t.timestamp).toLocaleDateString("id-ID",{day:"numeric",month:"short"})+'</div></div><b class="'+(t.jenis==="bw_transfer"?"":plus?"plus":"minus")+'">'+(t.jenis==="bw_transfer"?"":plus?"+":"-")+rupiah(t.jumlah)+'</b></div>';
   }).join(""):'<div class="empty">Belum ada transaksi.</div>';
 }
@@ -625,7 +625,7 @@ function updateTampilan(){
   data.riwayat.forEach(t=>{
     const d=new Date(t.timestamp);
     if(d.getMonth()!==kini.getMonth()||d.getFullYear()!==kini.getFullYear())return;
-    if(t.jenis==="masuk")masuk+=t.jumlah;
+    if(t.jenis==="masuk"||t.jenis==="bw_masuk")masuk+=t.jumlah;
     if(isKeluar(t.jenis))keluar+=t.jumlah;
   });
 
@@ -982,7 +982,7 @@ function renderHistory(){
   const label={
     masuk:"Pemasukan",keluar:"Pengeluaran",
     tabungan_masuk:"Tabungan Masuk",tabungan_keluar:"Tabungan Keluar",
-    bw_isi:"Isi Bank/E-Wallet",bw_tarik:"Ambil Tunai",bw_bayar:"Bayar",bw_transfer:"Transfer"
+    bw_masuk:"Pemasukan",bw_isi:"Isi Bank/E-Wallet",bw_tarik:"Ambil Tunai",bw_bayar:"Bayar",bw_transfer:"Transfer"
   };
 
   const arr=data.riwayat.map(t=>{
@@ -1017,7 +1017,7 @@ function renderHistory(){
   el.innerHTML=[...grup].map(([judul,isi])=>
     '<div class="month-title">'+judul+'</div><div class="tabel-wrap"><table class="tabel"><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Jenis</th><th class="angka">Total</th><th>Jenis Pembayaran</th></tr></thead><tbody>'+
     isi.map(t=>{
-      const plus=["masuk","tabungan_keluar","bw_tarik"].includes(t.jenis);
+      const plus=["masuk","bw_masuk","tabungan_keluar","bw_tarik"].includes(t.jenis);
       const tanggal=t.d.toLocaleDateString("id-ID",{day:"2-digit",month:"2-digit",year:"2-digit"});
       const jam=t.d.toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});
       return `<tr>
@@ -1190,7 +1190,7 @@ function buatGrafik(){
   const harian={},bulanan={};
 
   data.riwayat.forEach(t=>{
-    const masuk=t.jenis==="masuk";
+    const masuk=t.jenis==="masuk"||t.jenis==="bw_masuk";
     if(!masuk&&!isKeluar(t.jenis))return;
     const d=new Date(t.timestamp);
     const jumlah=Number(t.jumlah)||0;
@@ -1814,7 +1814,7 @@ window.RT=(function(){
     return d;
   }
   function terpakai(r){
-    const jenis=r.tipe==="masuk"?["masuk"]:["keluar","bw_bayar"],mulai=awal(r.periode),nama=r.nama.toLowerCase();
+    const jenis=r.tipe==="masuk"?["masuk","bw_masuk"]:["keluar","bw_bayar"],mulai=awal(r.periode),nama=r.nama.toLowerCase();
     return data.riwayat.filter(t=>jenis.includes(t.jenis)&&new Date(t.timestamp)>=mulai&&String(t.keterangan).toLowerCase().split(" - ").pop()===nama)
       .reduce((a,t)=>a+t.jumlah,0);
   }
@@ -1948,7 +1948,7 @@ function buatGrafik(){
   const tahun={},bulan={},kini=new Date();
   const kunciBulan=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
   data.riwayat.forEach(t=>{
-    const masuk=t.jenis==="masuk",keluar=isKeluar(t.jenis);
+    const masuk=t.jenis==="masuk"||t.jenis==="bw_masuk",keluar=isKeluar(t.jenis);
     if(!masuk&&!keluar)return;
     const d=new Date(t.timestamp),y=d.getFullYear(),n=Number(t.jumlah)||0;
     if(!tahun[y])tahun[y]={masuk:0,keluar:0};
@@ -2061,16 +2061,29 @@ window.AST=(function(){
     if(atur){const c=bacaCatatan(atur[2]);if(c&&c.nominal>0){await aturBatas(atur[1],c.nominal);return}}
     const c=bacaCatatan(teks);
     if(!c||!(c.nominal>0)){tulis(ngobrol(kecil));return}
-    const bank=(data.bankWallet||[]).find(b=>kecil.split(/\s+/).includes(String(b.name).toLowerCase()));
-    if(bank){tulis("Untuk "+bank.name+", pakai menu Bank dulu ya. Belum saya catat.");return}
+    const aman=x=>String(x).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const pola=b=>new RegExp("(^|\\s)((pakai|pake|dari|via|ke|lewat|di)\\s+)?"+aman(b.name)+"(?=\\s|$)","i");
+    const bank=[...(data.bankWallet||[])].sort((a,b)=>b.name.length-a.name.length).find(b=>pola(b).test(c.ket));
+    if(bank){c.ket=c.ket.replace(pola(bank),"").trim()||(c.jenis==="masuk"?"Pemasukan":"Pengeluaran")}
     sibuk=true;
     const sebelum=data.riwayat.length;
-    el("jenis").value=c.jenis;el("nominal").value=String(c.nominal);el("keterangan").value=c.ket;
-    try{await tambahUang()}catch(e){}
+    let ok=false;
+    try{
+      if(bank){
+        const {error}=await supabaseClient.rpc(c.jenis==="masuk"?"bw_masuk":"bw_aksi",c.jenis==="masuk"
+          ?{p_id:String(bank.id),p_jumlah:c.nominal,p_ket:c.ket}
+          :{p_id:String(bank.id),p_jenis:"bw_bayar",p_jumlah:c.nominal,p_ket:c.ket});
+        if(error)throw error;
+        ok=true;await loadCloud();
+      }else{
+        el("jenis").value=c.jenis;el("nominal").value=String(c.nominal);el("keterangan").value=c.ket;
+        await tambahUang();ok=data.riwayat.length>sebelum;
+      }
+    }catch(e){}
     sibuk=false;
-    if(data.riwayat.length<=sebelum){tulis("❌ Belum tercatat. Cek saldo Uang Cash atau koneksi.");return}
+    if(!ok){tulis("❌ Belum tercatat. Cek saldo "+(bank?bank.name:"Uang Cash")+" atau koneksi.");return}
     const kat=kategori(c.ket);
-    tulis(acak(balasan[c.jenis==="masuk"?"masuk":kat])+"\n"+(c.jenis==="masuk"?"+":"-")+rupiah(c.nominal)+" • "+c.ket);
+    tulis(acak(balasan[c.jenis==="masuk"?"masuk":kat])+"\n"+(c.jenis==="masuk"?"+":"-")+rupiah(c.nominal)+" • "+c.ket+" • "+(bank?bank.name:"Cash"));
     if(c.jenis==="keluar")peringatan(c).forEach(x=>tulis(x));
   }
   return {buka:()=>el("ast").classList.toggle("hidden"),kirim};
